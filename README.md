@@ -256,7 +256,7 @@ Simplified, touch-friendly interface for operators on the floor.
 ---
 
 ### DEMO
-*   **Live App**: https://protracker.puppy101.dpdns.org/
+*   **Live App**: https://dashboard.iprotrax.dpdns.org/
 *   **Showcase & Docs**: https://iprotrax.work
 Contact author for access: contact@iprotrax.work
 
