@@ -65,9 +65,9 @@ export async function GET(request: Request) {
             }
         } else {
             // Fetch models dynamically from OpenAI API
-            const apiKey = config.openAIApiKey || process.env.OPENAI_API_KEY;
+            const apiKey = (config.openAIApiKey || process.env.OPENAI_API_KEY || '').trim();
 
-            if (!apiKey) {
+            if (!apiKey || apiKey === 'sk-...' || apiKey.includes('your-')) {
                 // User Request: If no API key configured, return empty list (no fallback)
                 return NextResponse.json({ data: [] });
             }

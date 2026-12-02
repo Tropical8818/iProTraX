@@ -1,4 +1,6 @@
 import { prisma } from '@/lib/prisma';
+import { getConfig } from '@/lib/config';
+import { AIProvider, resolveDefaultModel } from '@/lib/ai/client';
 
 export interface OrderSummary {
     woId: string;
@@ -143,19 +145,14 @@ export async function buildAIContext(productId?: string, queriedWoId?: string, q
         };
     });
 
-    // Determine active model from requested product or first product
-    let activeModel = 'gpt-4o-mini';
-    let activeProvider: 'openai' | 'ollama' | 'deepseek' = 'openai';
+    // Determine active provider & model from requested product, falling back to global config
+    const globalConfig = getConfig();
+    const requestedProduct = productId
+        ? productData.find((p: any) => p.id === productId)
+        : productData[0];
 
-    if (productId) {
-        const p = productData.find((p: any) => p.id === productId);
-        if (p?.config.aiModel) activeModel = p.config.aiModel;
-        if (p?.config.aiProvider) activeProvider = p.config.aiProvider;
-    } else if (productData.length > 0) {
-        // Fallback to first product or some global setting
-        if (productData[0].config.aiModel) activeModel = productData[0].config.aiModel;
-        if (productData[0].config.aiProvider) activeProvider = productData[0].config.aiProvider;
-    }
+    const activeProvider: AIProvider = requestedProduct?.config?.aiProvider || globalConfig.aiProvider || 'openai';
+    const activeModel: string = requestedProduct?.config?.aiModel || resolveDefaultModel(activeProvider, globalConfig);
 
     // Fetch ALL orders for this product line (no limit)
     // With intelligent query, AI can access any order regardless of count
@@ -169,7 +166,7 @@ export async function buildAIContext(productId?: string, queriedWoId?: string, q
         },
 
         // Limit default context based on product config
-        take: productId ? ((productData.find((p: any) => p.id === productId) as any)?.aiContextLimit || 60) : 60,
+        take: requestedProduct?.config?.aiContextLimit || 60,
         orderBy: { updatedAt: 'desc' } // Sort by most recently updated
     });
 

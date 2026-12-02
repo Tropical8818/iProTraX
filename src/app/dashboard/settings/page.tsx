@@ -1507,13 +1507,13 @@ export default function SettingsPage() {
                                                                             setEditingProduct(updated);
                                                                             updateProduct(updated);
                                                                         }}
-                                                                        className={`w-full text-left px-3 py-2 text-xs rounded-md transition-all flex items-center justify-between ${editingProduct.aiModel === model.id && editingProduct.aiProvider !== 'ollama' // Default to openai if undefined
+                                                                        className={`w-full text-left px-3 py-2 text-xs rounded-md transition-all flex items-center justify-between ${editingProduct.aiModel === model.id && editingProduct.aiProvider !== 'ollama' && editingProduct.aiProvider !== 'deepseek' // Default to openai if undefined
                                                                             ? 'bg-indigo-50 text-indigo-700 font-medium ring-1 ring-indigo-200'
                                                                             : 'text-slate-600 hover:bg-slate-50'
                                                                             }`}
                                                                     >
                                                                         <span className="truncate">{model.id}</span>
-                                                                        {(editingProduct.aiModel === model.id && editingProduct.aiProvider !== 'ollama') && <Check className="w-3 h-3 text-indigo-600 flex-shrink-0 ml-2" />}
+                                                                        {(editingProduct.aiModel === model.id && editingProduct.aiProvider !== 'ollama' && editingProduct.aiProvider !== 'deepseek') && <Check className="w-3 h-3 text-indigo-600 flex-shrink-0 ml-2" />}
                                                                     </button>
                                                                 )) : (
                                                                     <div className="p-3 text-center text-xs text-slate-400 italic">{t('noCloudModelsFound')}</div>

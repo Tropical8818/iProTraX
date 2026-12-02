@@ -1,8 +1,32 @@
 import OpenAI from 'openai';
-import { getConfig } from '../config';
+import { getConfig, Config } from '../config';
+
+export type AIProvider = 'openai' | 'ollama' | 'deepseek';
+
+/** Resolve the configured default model for a given AI provider. */
+export function resolveDefaultModel(provider: AIProvider, config: Config = getConfig()): string {
+    switch (provider) {
+        case 'ollama':
+            return config.ollamaModel || 'llama3.1';
+        case 'deepseek':
+            return config.deepseekModel || 'deepseek-chat';
+        case 'openai':
+        default:
+            return config.openaiModel || 'gpt-4o-mini';
+    }
+}
+
+export function clampMaxTokens(provider: AIProvider, model: string, maxTokens: number): number {
+    const safeMin = Math.max(1, maxTokens);
+    if (provider === 'deepseek') {
+        const limit = model === 'deepseek-reasoner' ? 65536 : 8192;
+        return Math.min(safeMin, limit);
+    }
+    return safeMin;
+}
 
 // Get OpenAI client based on configuration (OpenAI, Ollama, or DeepSeek)
-function getOpenAI(providerOverride?: 'openai' | 'ollama' | 'deepseek'): OpenAI {
+function getOpenAI(providerOverride?: AIProvider): OpenAI {
     const config = getConfig();
     const provider = providerOverride || config.aiProvider || 'openai';
 
@@ -18,8 +42,8 @@ function getOpenAI(providerOverride?: 'openai' | 'ollama' | 'deepseek'): OpenAI 
 
     // DeepSeek (China mainland friendly)
     if (provider === 'deepseek') {
-        const apiKey = config.deepseekApiKey || process.env.DEEPSEEK_API_KEY;
-        if (!apiKey) {
+        const apiKey = (config.deepseekApiKey || process.env.DEEPSEEK_API_KEY || '').trim();
+        if (!apiKey || apiKey === 'sk-...' || apiKey.includes('your-')) {
             throw new Error('DeepSeek API key not configured. Set it in Settings or DEEPSEEK_API_KEY env var.');
         }
         return new OpenAI({
@@ -29,8 +53,8 @@ function getOpenAI(providerOverride?: 'openai' | 'ollama' | 'deepseek'): OpenAI 
     }
 
     // Default: OpenAI Cloud
-    const apiKey = config.openAIApiKey || process.env.OPENAI_API_KEY;
-    if (!apiKey || apiKey.includes('your-')) {
+    const apiKey = (config.openAIApiKey || process.env.OPENAI_API_KEY || '').trim();
+    if (!apiKey || apiKey === 'sk-...' || apiKey.includes('your-')) {
         throw new Error('OpenAI API key not configured');
     }
     return new OpenAI({ apiKey });
@@ -43,42 +67,22 @@ export async function chat(
         model?: string;
         temperature?: number;
         maxTokens?: number;
-        provider?: 'openai' | 'ollama' | 'deepseek';
+        provider?: AIProvider;
     }
 ) {
     const config = getConfig();
-    const openai = getOpenAI(options?.provider);
+    const effectiveProvider: AIProvider = options?.provider || config.aiProvider || 'openai';
+    const openai = getOpenAI(effectiveProvider);
 
-    // Determine model to use based on provider
-    let model = options?.model;
-
-    // Get effective provider
-    const effectiveProvider = options?.provider || config.aiProvider || 'openai';
-
-    // Use configured model for each provider if not explicitly specified
-    if (!model) {
-        switch (effectiveProvider) {
-            case 'ollama':
-                model = config.ollamaModel || 'llama3.1';
-                break;
-            case 'deepseek':
-                model = config.deepseekModel || 'deepseek-chat';
-                break;
-            case 'openai':
-            default:
-                model = config.openaiModel || 'gpt-4o-mini';
-                break;
-        }
-    }
+    const model = options?.model || resolveDefaultModel(effectiveProvider, config);
 
     // OPTIMIZATION: Different token limits for different providers
     // Ollama local models need more tokens for comprehensive responses
-    const maxTokens = options?.maxTokens || (
-        (options?.provider === 'ollama' || config.aiProvider === 'ollama') ? 4000 : 1000
-    );
+    const rawMaxTokens = options?.maxTokens || (effectiveProvider === 'ollama' ? 4000 : 1000);
+    const maxTokens = clampMaxTokens(effectiveProvider, model, rawMaxTokens);
 
     // Debug logging for Ollama
-    if (options?.provider === 'ollama' || config.aiProvider === 'ollama') {
+    if (effectiveProvider === 'ollama') {
         console.log('[Ollama] Using model:', model);
         console.log('[Ollama] Context size:', JSON.stringify(messages).length, 'chars');
         console.log('[Ollama] Max tokens:', maxTokens);
@@ -94,7 +98,7 @@ export async function chat(
             messages,
             temperature: options?.temperature ?? 0.7,
             max_tokens: maxTokens,
-        });
+        }, { signal: controller.signal });
 
         clearTimeout(timeout);
         return response.choices[0]?.message?.content || '';
@@ -105,8 +109,9 @@ export async function chat(
         if (error.name === 'AbortError') {
             throw new Error('AI request timed out after 60 seconds. Local model may be slow or unresponsive. Try a smaller model or reduce context size.');
         }
-        if (error.message?.includes('connect') || error.message?.includes('ECONNREFUSED')) {
-            throw new Error('Cannot connect to Ollama. Please ensure Ollama is running on http://localhost:11434');
+        if (effectiveProvider === 'ollama' && (error.message?.includes('connect') || error.message?.includes('ECONNREFUSED'))) {
+            const url = config.ollamaUrl || 'http://localhost:11434/v1';
+            throw new Error(`Cannot connect to Ollama at ${url}. Please ensure Ollama is running.`);
         }
         if (error.message?.includes('model') && error.message?.includes('not found')) {
             throw new Error(`Model "${model}" not found. Please pull it with: ollama pull ${model}`);
@@ -123,34 +128,21 @@ export async function* streamChat(
     options?: {
         model?: string;
         temperature?: number;
+        provider?: AIProvider;
     }
 ) {
     const config = getConfig();
-    const openai = getOpenAI();
+    const effectiveProvider: AIProvider = options?.provider || config.aiProvider || 'openai';
+    const openai = getOpenAI(effectiveProvider);
 
-    // Determine model to use based on provider
-    let model = options?.model;
-    if (!model) {
-        switch (config.aiProvider) {
-            case 'ollama':
-                model = config.ollamaModel || 'llama3.1';
-                break;
-            case 'deepseek':
-                model = config.deepseekModel || 'deepseek-chat';
-                break;
-            case 'openai':
-            default:
-                model = config.openaiModel || 'gpt-4o-mini';
-                break;
-        }
-    }
+    const model = options?.model || resolveDefaultModel(effectiveProvider, config);
 
     // Unified configuration for both Cloud and Local AI
     // User requested identical configuration for both
-    const maxTokens = 4000;
+    const maxTokens = clampMaxTokens(effectiveProvider, model, 4000);
 
     // Debug logging
-    console.log(`[AI Stream] Provider: ${config.aiProvider}, Model: ${model}, MaxTokens: ${maxTokens}`);
+    console.log(`[AI Stream] Provider: ${effectiveProvider}, Model: ${model}, MaxTokens: ${maxTokens}`);
 
     // Add timeout controller (60s)
     const controller = new AbortController();

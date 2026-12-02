@@ -69,8 +69,8 @@ export default function AIChatPanel({ productId, role = 'user', onNavigate }: AI
 
             const data = await response.json();
 
-            if (data.error) {
-                throw new Error(data.error);
+            if (!response.ok || data.error) {
+                throw new Error(data.error || `Request failed (${response.status})`);
             }
 
             let responseText = data.response;
@@ -95,9 +95,12 @@ export default function AIChatPanel({ productId, role = 'user', onNavigate }: AI
             setMessages(prev => [...prev, assistantMessage]);
         } catch (error) {
             console.error('Chat error:', error);
+            const detail = error instanceof Error && error.message
+                ? error.message
+                : 'Please check your API configuration or try again later.';
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: '❌ Sorry, an error occurred. Please check your API configuration or try again later.',
+                content: `❌ ${detail}`,
                 timestamp: new Date()
             }]);
         } finally {
@@ -127,7 +130,7 @@ export default function AIChatPanel({ productId, role = 'user', onNavigate }: AI
             });
             const data = await res.json();
 
-            if (res.ok) {
+            if (res.ok && !data.error) {
                 const content = data.response;
                 let isAnalysis = false;
                 let parsedRx = null;
@@ -147,19 +150,22 @@ export default function AIChatPanel({ productId, role = 'user', onNavigate }: AI
 
                 setMessages(prev => [...prev, {
                     role: 'assistant',
-                    content: isAnalysis ? 'Here is the risk analysis:' : content,
+                    content: isAnalysis ? 'Here is the risk analysis:' : (content || 'No output returned.'),
                     timestamp: new Date(),
                     isAnalysis,
                     data: parsedRx
                 }]);
             } else {
-                throw new Error(data.error);
+                throw new Error(data.error || `Request failed (${res.status})`);
             }
         } catch (error) {
             console.error('Tool error:', error);
+            const detail = error instanceof Error && error.message
+                ? error.message
+                : 'Unknown error';
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: '❌ Tool execution failed.',
+                content: `❌ Tool execution failed: ${detail}`,
                 timestamp: new Date()
             }]);
         } finally {

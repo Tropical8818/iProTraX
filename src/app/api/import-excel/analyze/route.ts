@@ -3,7 +3,7 @@ import { getSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 // import * as XLSX from 'xlsx'; // Removing
 import { parseExcelBuffer } from '@/lib/excel';
-import getOpenAI from '@/lib/ai/client';
+import getOpenAI, { AIProvider, resolveDefaultModel } from '@/lib/ai/client';
 import { getConfig } from '@/lib/config';
 
 const AI_ANALYSIS_PROMPT = `You are an intelligent data analyst. Analyze Excel column headers and suggest mappings to a production tracking system.
@@ -65,25 +65,27 @@ export async function POST(request: NextRequest) {
             .map((h: string | null) => h ? String(h).trim() : '')
             .filter((h: string) => h && h.length > 0 && !h.includes('null'));
 
-        // Get existing product config (if any) for context
+        // Get existing product config (if any) for context & AI model override
         let existingSteps: string[] = [];
+        let productConfig: Record<string, any> = {};
         if (productId) {
             const product = await prisma.product.findUnique({ where: { id: productId } });
             if (product) {
-                const config = JSON.parse(product.config);
-                existingSteps = config.steps || [];
+                productConfig = JSON.parse(product.config || '{}');
+                existingSteps = productConfig.steps || [];
             }
         }
 
         // Call AI to analyze
         const config = getConfig();
-        const aiClient = getOpenAI(config.aiProvider || 'openai');
+        const provider: AIProvider = productConfig.aiProvider || config.aiProvider || 'openai';
+        const aiClient = getOpenAI(provider);
 
         const contextMessage = existingSteps.length > 0
             ? `\n\nExisting product steps for reference: ${existingSteps.join(', ')}`
             : '';
 
-        const model = config.aiProvider === 'ollama' ? (config.ollamaModel || 'llama3.1') : 'gpt-4o-mini';
+        const model = productConfig.aiModel || resolveDefaultModel(provider, config);
 
         const response = await aiClient.chat.completions.create({
             model: model,
@@ -94,7 +96,7 @@ export async function POST(request: NextRequest) {
                     content: `Analyze these Excel headers:\n${JSON.stringify(headers, null, 2)}${contextMessage}\n\nReturn JSON mapping.`
                 }
             ],
-            response_format: { type: 'json_object' }
+            ...(model === 'deepseek-reasoner' ? {} : { response_format: { type: 'json_object' as const } })
         });
 
         const aiResult = response.choices[0]?.message?.content;
